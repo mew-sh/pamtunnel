@@ -1,0 +1,71 @@
+# syntax=docker/dockerfile:1
+# ─────────────────────────────────────────────────────────────────────────────
+# Dockerfile.vps-agent — multi-arch build (linux/amd64 + linux/arm64)
+#
+# Build a single arch:
+#   docker build --platform linux/amd64  -f Dockerfile.vps-agent -t pamtunnel/vps-agent:latest .
+#   docker build --platform linux/arm64  -f Dockerfile.vps-agent -t pamtunnel/vps-agent:latest .
+#
+# Build + push multi-arch manifest (requires `docker buildx`):
+#   docker buildx build --platform linux/amd64,linux/arm64 \
+#       -f Dockerfile.vps-agent -t pamtunnel/vps-agent:latest --push .
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Builder always runs on the *native* build architecture.
+# TARGETARCH is injected by Docker Buildx (amd64 | arm64).
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS builder
+
+ARG TARGETARCH
+
+# Install zig (for cargo-zigbuild cross-compilation) and musl targets.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        python3-pip xz-utils \
+    && pip3 install ziglang --break-system-packages \
+    && cargo install cargo-zigbuild \
+    && rustup target add \
+        x86_64-unknown-linux-musl \
+        aarch64-unknown-linux-musl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+# ── Dependency-caching layer ──────────────────────────────────────────────────
+# Copy manifests only; build stub sources so Cargo resolves the workspace.
+# This layer is invalidated only when Cargo.toml / Cargo.lock change.
+COPY Cargo.toml Cargo.lock ./
+COPY shared/Cargo.toml           shared/Cargo.toml
+COPY vps-agent/Cargo.toml        vps-agent/Cargo.toml
+COPY gateway-agent/Cargo.toml    gateway-agent/Cargo.toml
+
+RUN mkdir -p shared/src vps-agent/src gateway-agent/src \
+    && echo 'pub struct _Stub;'  > shared/src/lib.rs \
+    && echo 'fn main() {}'       > vps-agent/src/main.rs \
+    && echo 'fn main() {}'       > gateway-agent/src/main.rs
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    case "$TARGETARCH" in \
+        amd64) TARGET=x86_64-unknown-linux-musl  ;; \
+        arm64) TARGET=aarch64-unknown-linux-musl ;; \
+        *)     echo "Unsupported TARGETARCH: $TARGETARCH" >&2 && exit 1 ;; \
+    esac \
+    && cargo zigbuild --release --target "$TARGET" -p vps-agent
+
+# ── Real build ────────────────────────────────────────────────────────────────
+COPY . .
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    case "$TARGETARCH" in \
+        amd64) TARGET=x86_64-unknown-linux-musl  ;; \
+        arm64) TARGET=aarch64-unknown-linux-musl ;; \
+    esac \
+    && cargo zigbuild --release --target "$TARGET" -p vps-agent \
+    && cp "target/$TARGET/release/vps-agent" /vps-agent
+
+# ── Minimal runtime image ─────────────────────────────────────────────────────
+# The binary is statically linked (musl) so it runs in a scratch container.
+# rustls bundles its own CA roots (webpki-roots), so no /etc/ssl needed.
+FROM scratch
+COPY --from=builder /vps-agent /vps-agent
+ENTRYPOINT ["/vps-agent"]

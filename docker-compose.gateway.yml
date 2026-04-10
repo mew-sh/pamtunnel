@@ -1,0 +1,24 @@
+# docker-compose.gateway.yml — deploy gateway-agent on the local gateway machine
+#
+# Usage:
+#   1. Copy gateway-agent/gateway-agent.env.example to gateway-agent.env and fill in values.
+#   2. docker compose -f docker-compose.gateway.yml up -d
+#
+# The gateway only makes *outbound* connections to the VPS so no ports need to
+# be published. network_mode: host gives it access to the LAN (192.168.x.x)
+# so it can reach RDP/SSH targets by hostname or IP.
+
+services:
+  gateway-agent:
+    image: pamtunnel/gateway-agent:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway-agent
+    network_mode: host
+    restart: unless-stopped
+    env_file: gateway-agent.env   # copy from gateway-agent/gateway-agent.env.example
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

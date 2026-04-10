@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "shared",
+    "vps-agent",
+    "gateway-agent",
+]
+resolver = "2"

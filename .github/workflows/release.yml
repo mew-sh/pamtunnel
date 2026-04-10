@@ -1,0 +1,159 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ────────────────────────────────────────────────────────────────────────────
+  # Run the full test suite before building release artifacts
+  # ────────────────────────────────────────────────────────────────────────────
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --verbose
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Build release binaries for Linux / Unix targets
+  #
+  # Two binaries are produced per target:
+  #   • vps-agent     — runs on the public VPS
+  #   • gateway-agent — runs on the local gateway machine
+  #
+  # All builds use rustls (no OpenSSL dependency), so cross-compilation is
+  # straightforward with the `cross` tool and its pre-built Docker images.
+  # ────────────────────────────────────────────────────────────────────────────
+  build:
+    name: Build (${{ matrix.target }})
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # ── Linux amd64 (native, glibc) ──────────────────────────────────
+          - target: x86_64-unknown-linux-gnu
+            cross: false
+
+          # ── Linux amd64 (static musl — ideal for minimal VPS images) ─────
+          - target: x86_64-unknown-linux-musl
+            cross: false
+            musl_tools: true
+
+          # ── Linux arm64 (glibc — Raspberry Pi 4, Oracle ARM, ...) ────────
+          - target: aarch64-unknown-linux-gnu
+            cross: true
+
+          # ── Linux arm64 (static musl) ─────────────────────────────────────
+          - target: aarch64-unknown-linux-musl
+            cross: true
+
+          # ── Linux armv7 (glibc — Raspberry Pi 2/3 32-bit, ...) ───────────
+          - target: armv7-unknown-linux-gnueabihf
+            cross: true
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      # musl-tools provides the x86_64-linux-musl-gcc linker for native MUSL
+      - name: Install musl-tools
+        if: matrix.musl_tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+
+      # cross uses pre-built Docker images with the correct cross-linker
+      - name: Install cross
+        if: matrix.cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      # ── Native build ───────────────────────────────────────────────────────
+      - name: Build (native)
+        if: ${{ !matrix.cross }}
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p vps-agent
+          cargo build --release --target ${{ matrix.target }} -p gateway-agent
+
+      # ── Cross build ────────────────────────────────────────────────────────
+      - name: Build (cross)
+        if: matrix.cross
+        run: |
+          cross build --release --target ${{ matrix.target }} -p vps-agent
+          cross build --release --target ${{ matrix.target }} -p gateway-agent
+
+      # ── Package both binaries into a single tar.gz ─────────────────────────
+      - name: Package
+        shell: bash
+        run: |
+          TAG="${{ github.ref_name }}"
+          TARGET="${{ matrix.target }}"
+          STAGING="pamtunnel-${TAG}-${TARGET}"
+          mkdir -p "${STAGING}"
+
+          cp "target/${TARGET}/release/vps-agent"     "${STAGING}/"
+          cp "target/${TARGET}/release/gateway-agent" "${STAGING}/"
+          cp README.md                                "${STAGING}/"
+          cp vps-agent/vps-agent.env.example         "${STAGING}/"
+          cp gateway-agent/gateway-agent.env.example "${STAGING}/"
+
+          tar czf "${STAGING}.tar.gz" "${STAGING}"
+          echo "ASSET=${STAGING}.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pamtunnel-${{ matrix.target }}
+          path: ${{ env.ASSET }}
+
+  # ────────────────────────────────────────────────────────────────────────────
+  # Collect all artifacts, generate SHA-256 checksums, publish GitHub Release
+  # ────────────────────────────────────────────────────────────────────────────
+  release:
+    name: Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: find artifacts -type f | sort
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

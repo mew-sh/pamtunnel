@@ -1,0 +1,19 @@
+# Build artifacts
+/target/
+**/target/
+
+# Compiled binaries dropped in root
+*-bin
+
+# Environment files with real secrets
+*.env
+!*.env.example
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db

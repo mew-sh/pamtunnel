@@ -1,0 +1,25 @@
+[package]
+name = "vps-agent"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "vps-agent"
+path = "src/main.rs"
+
+[dependencies]
+shared = { path = "../shared" }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+bincode = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+teloxide = { version = "0.12", default-features = false, features = ["macros", "rustls", "ctrlc_handler"] }
+rand = "0.8"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+dashmap = "5"
+tokio-util = { version = "0.7", features = ["codec"] }
+bytes = "1"
+hex = "0.4"

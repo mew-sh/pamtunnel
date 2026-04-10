@@ -1,0 +1,22 @@
+# Build artifacts
+/target/
+**/target/
+
+# Compiled binaries in root
+*-bin
+
+# Environment files with secrets
+*.env
+!*.env.example
+
+# Version control
+.git/
+.gitignore
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

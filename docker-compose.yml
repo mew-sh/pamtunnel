@@ -1,0 +1,24 @@
+# docker-compose.yml — deploy vps-agent on the VPS
+#
+# Usage:
+#   1. Copy vps-agent/vps-agent.env.example to vps-agent.env and fill in values.
+#   2. docker compose up -d
+#
+# network_mode: host is used so the container binds on the host's public IP
+# for both the Telegram bot and the port range used by tunnels.
+# (Docker Desktop on macOS/Windows does not support host networking — use a Linux VM.)
+
+services:
+  vps-agent:
+    image: pamtunnel/vps-agent:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.vps-agent
+    network_mode: host
+    restart: unless-stopped
+    env_file: vps-agent.env        # copy from vps-agent/vps-agent.env.example
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
